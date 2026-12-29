@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>營業稅 1–5 步勾選</title>
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  body{margin:0;background:#FFFAF0;color:#514538;font-family:-apple-system,BlinkMacSystemFont,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;padding-bottom:96px;}
+  .top{position:sticky;top:0;z-index:10;background:#FFFAF0;border-bottom:1px solid #E8DEC8;padding:16px 16px 14px;}
+  .ttl{font-size:20px;font-weight:800;color:#416354;display:flex;justify-content:space-between;align-items:center;gap:8px;}
+  .per{font-size:13px;font-weight:700;color:#6E4C2E;background:#EFE6D5;padding:4px 10px;border-radius:999px;white-space:nowrap;}
+  .sub{font-size:13px;color:#7A6C5D;margin-top:6px;}
+  .wrap{padding:14px 16px;}
+  .kpis{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px;}
+  .kpi{background:#F4ECD9;border-radius:14px;padding:12px 14px;border:1px solid #E8DEC8;}
+  .kpi-lbl{font-size:12px;font-weight:700;color:#7A6C5D;}
+  .kpi-val{font-size:20px;font-weight:800;margin-top:4px;color:#416354;}
+  .kpi-val.pay{color:#90492C;}
+  .kpi-val.muted{color:#8C7E6E;font-size:16px;}
+  .sec-hd{font-size:13px;font-weight:800;color:#57633D;margin:0 0 10px 2px;display:flex;justify-content:space-between;align-items:center;}
+  .row{display:flex;align-items:center;gap:12px;background:#FFFDF7;border:1.5px solid #E6DCC6;border-radius:14px;padding:14px;margin-bottom:10px;cursor:pointer;transition:all .15s;}
+  .row.on{background:#ECF3E8;border-color:#57633D;}
+  .row input{width:24px;height:24px;accent-color:#57633D;flex-shrink:0;margin:0;cursor:pointer;}
+  .info{flex:1;min-width:0;}
+  .nm{font-size:16px;font-weight:700;color:#3F352B;}
+  .dt{font-size:13px;color:#7A6C5D;margin-top:3px;}
+  .row.on .dt{color:#416354;font-weight:700;}
+  .badge{font-size:12px;font-weight:700;padding:4px 9px;border-radius:999px;background:#EFE6D5;color:#7A6C5D;white-space:nowrap;}
+  .row.on .badge{background:#57633D;color:#FFFFFF;}
+  .bar{position:fixed;left:0;right:0;bottom:0;background:#FFFAF0;border-top:1px solid #E6DCC6;padding:12px 16px calc(12px + env(safe-area-inset-bottom));box-shadow:0 -4px 16px rgba(81,69,56,.08);}
+  .save{width:100%;border:none;border-radius:18px;background:#416354;color:#FFFFFF;font-size:16px;font-weight:800;padding:14px;cursor:pointer;}
+  .save:disabled{opacity:.55;cursor:not-allowed;}
+  .msg{background:#F4ECD9;border-radius:16px;padding:24px 18px;text-align:center;margin-top:16px;line-height:1.7;}
+  .msg b{color:#416354;}
+  .err{background:#FBE9E7;color:#8E3225;border-radius:14px;padding:16px;font-size:14px;line-height:1.6;}
+</style>
+</head>
+<body>
+<div class="top">
+  <div class="ttl"><span id="cName">載入中…</span><span class="per" id="cPer">—</span></div>
+  <div class="sub">勾選即帶入今日日期，取消勾選即清除；儲存後回電腦按「同步 LINE」自動寫入 Excel。</div>
+</div>
+<div class="wrap" id="mainWrap">
+  <div class="msg">正在讀取該客戶營業稅資料…</div>
+</div>
+<div class="bar">
+  <button class="save" id="saveBtn" disabled onclick="doSave()">💾 儲存勾選並同步回 Excel</button>
+</div>
+<script>
+const STEPS = [
+  '1.通知整理與收款',
+  '2.收到資料',
+  '3.整理與申報',
+  '4.提供上傳資料',
+  '5.確認繳稅'
+];
+const qp = new URLSearchParams(location.search);
+const API = qp.get('api') || '';
+const SIG = qp.get('sig') || '';
+const CID = qp.get('cid') || '';
+let state = { period: '', cid: CID, name: '', prevCred: 0, pay: 0, cred: 0, steps: ['', '', '', '', ''] };
+
+function todayIso() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return y + '-' + m + '-' + day;
+}
+function fmtMoney(n) { return '$' + Math.round(Number(n || 0)).toLocaleString('en-US'); }
+function esc(s) { return String(s || '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function rocPer(p) {
+  return String(p || '').replace(/\b(20\d{2})\b/g, (_, y) => String(Number(y) - 1911) + '年');
+}
+
+function render() {
+  document.getElementById('cName').textContent = state.name || state.cid || '營業稅進度';
+  document.getElementById('cPer').textContent = rocPer(state.period) || '本期';
+
+  let curLbl = '本期應納／留抵';
+  let curVal = '尚未試算';
+  let curCls = 'kpi-val muted';
+  if (state.pay > 0) {
+    curLbl = '本期應納稅額';
+    curVal = fmtMoney(state.pay);
+    curCls = 'kpi-val pay';
+  } else if (state.cred > 0) {
+    curLbl = '本期留抵稅額';
+    curVal = fmtMoney(state.cred);
+    curCls = 'kpi-val';
+  }
+
+  let doneCnt = state.steps.filter(Boolean).length;
+  let html = '<div class="kpis">' +
+    '<div class="kpi"><div class="kpi-lbl">上期留抵</div><div class="kpi-val">' + fmtMoney(state.prevCred) + '</div></div>' +
+    '<div class="kpi"><div class="kpi-lbl">' + curLbl + '</div><div class="' + curCls + '">' + curVal + '</div></div>' +
+    '</div>' +
+    '<div class="sec-hd"><span>5 步雙月申報作業管控</span><span>已完成 ' + doneCnt + ' / 5 步</span></div>';
+
+  STEPS.forEach((label, idx) => {
+    const dt = state.steps[idx] || '';
+    const on = !!dt;
+    html += '<label class="row' + (on ? ' on' : '') + '">' +
+      '<input type="checkbox" ' + (on ? 'checked' : '') + ' onchange="toggleStep(' + idx + ', this.checked)">' +
+      '<div class="info"><div class="nm">' + esc(label) + '</div>' +
+      '<div class="dt">' + (on ? ('完成日期：' + esc(dt)) : '尚未完成（勾選即填入今天日期）') + '</div></div>' +
+      '<span class="badge">' + (on ? '已完成' : '未完成') + '</span></label>';
+  });
+
+  document.getElementById('mainWrap').innerHTML = html;
+  document.getElementById('saveBtn').disabled = false;
+}
+
+function toggleStep(idx, checked) {
+  state.steps[idx] = checked ? todayIso() : '';
+  render();
+}
+
+async function init() {
+  if (!API || !SIG || !CID) {
+    document.getElementById('mainWrap').innerHTML = '<div class="err">缺少必要參數，請從 LINE 營業稅卡片重新點擊「勾選 1-5 步驟」開啟。</div>';
+    return;
+  }
+  try {
+    const url = API + '?page=vatcheck_json&sig=' + encodeURIComponent(SIG) + '&cid=' + encodeURIComponent(CID);
+    const res = await fetch(url);
+    const data = await res.json();
+    if (!data || !data.ok) {
+      document.getElementById('mainWrap').innerHTML = '<div class="err">' + esc((data && data.err) || '讀取失敗') + '</div>';
+      return;
+    }
+    state = {
+      period: data.period || '',
+      cid: data.cid || CID,
+      name: data.name || CID,
+      prevCred: Number(data.prevCred || 0),
+      pay: Number(data.pay || 0),
+      cred: Number(data.cred || 0),
+      steps: Array.isArray(data.steps) && data.steps.length === 5 ? data.steps.slice() : ['', '', '', '', '']
+    };
+    render();
+  } catch (e) {
+    document.getElementById('mainWrap').innerHTML = '<div class="err">連線失敗：' + esc(e.message || e) + '</div>';
+  }
+}
+
+async function doSave() {
+  const btn = document.getElementById('saveBtn');
+  btn.disabled = true;
+  btn.textContent = '儲存中…';
+  try {
+    const packed = state.steps.map((dt, i) => (i + 1) + '=' + (dt || '')).join('|');
+    const url = API + '?page=vatcheck_save&sig=' + encodeURIComponent(SIG) +
+      '&cid=' + encodeURIComponent(state.cid) +
+      '&period=' + encodeURIComponent(state.period) +
+      '&steps=' + encodeURIComponent(packed);
+    const res = await fetch(url);
+    const data = await res.json();
+    if (!data || !data.ok) {
+      alert((data && data.err) || '儲存失敗');
+      btn.disabled = false;
+      btn.textContent = '💾 儲存勾選並同步回 Excel';
+      return;
+    }
+    const doneCnt = state.steps.filter(Boolean).length;
+    document.getElementById('mainWrap').innerHTML =
+      '<div class="msg"><div style="font-size:20px;font-weight:800;color:#416354;">✅ 已儲存營業稅進度！</div>' +
+      '<div style="margin-top:10px;font-size:15px;"><b>' + esc(state.name) + '</b>（' + esc(rocPer(state.period)) + '）<br>' +
+      '目前完成 <b>' + doneCnt + ' / 5 步</b>。<br><br>' +
+      '可以直接關閉此頁，回電腦按 Excel「同步 LINE」即自動填入 1–5 步驟日期並變綠！</div></div>';
+    btn.textContent = '✅ 已完成，可關閉此頁';
+  } catch (e) {
+    alert('儲存發生錯誤：' + (e.message || e));
+    btn.disabled = false;
+    btn.textContent = '💾 儲存勾選並同步回 Excel';
+  }
+}
+
+init();
+</script>
+</body>
+</html>
