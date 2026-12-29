@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>🧾 發票採購核銷清單</title>
+<style>
+  :root {
+    --cream: #FFFAF0;
+    --beige: #F4ECD9;
+    --cocoa: #4A3F35;
+    --taupe: #8C7B6B;
+    --olive: #57633D;
+    --terra: #B4462A;
+  }
+  * { box-sizing: border-box; font-family: "Microsoft JhengHei", "PingFang TC", system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
+  body { margin: 0; background: var(--cream); color: var(--cocoa); padding-bottom: 118px; }
+  .top {
+    position: sticky; top: 0; z-index: 10; background: var(--beige);
+    padding: 14px 16px 10px; border-bottom: 1px solid #E2D6BE;
+  }
+  .top-t { font-size: 18px; font-weight: 800; color: var(--olive); }
+  .top-s { font-size: 13px; color: var(--taupe); margin-top: 2px; }
+  .acts { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  .mbtn {
+    border: 1px solid #D9CCB0; background: #fff; color: var(--cocoa);
+    border-radius: 16px; padding: 6px 12px; font-size: 13px; font-weight: 700; cursor: pointer;
+  }
+  .sec-hdr {
+    padding: 12px 16px 6px; font-size: 14px; font-weight: 800; color: var(--olive);
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .sec-hdr.muted {
+    color: var(--taupe); cursor: pointer; border-top: 1px dashed #DFD4BC;
+    margin-top: 10px; padding-top: 14px;
+  }
+  .list { padding: 0 14px; display: flex; flex-direction: column; gap: 8px; }
+  .row {
+    display: flex; align-items: center; gap: 12px; background: #fff;
+    border: 1.5px solid #EAE1CE; border-radius: 14px; padding: 12px; cursor: pointer;
+  }
+  .row.on { background: #F1F6EB; border-color: #9BB47C; }
+  .row.prev { background: #FAF6ED; border-color: #E5DAC2; opacity: 0.92; }
+  .row input { width: 22px; height: 22px; accent-color: var(--olive); flex-shrink: 0; }
+  .info { flex: 1; min-width: 0; }
+  .nm { font-size: 15px; font-weight: 700; color: var(--cocoa); }
+  .tag {
+    display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 8px;
+    background: var(--beige); color: var(--cocoa); margin-left: 5px; vertical-align: middle;
+  }
+  .meta { font-size: 12px; color: var(--taupe); margin-top: 3px; }
+  .amt { font-size: 16px; font-weight: 800; color: var(--olive); white-space: nowrap; }
+  .row:not(.on):not(.prev) .amt { color: var(--terra); }
+  .sticky {
+    position: fixed; left: 0; right: 0; bottom: 0; background: #fff;
+    border-top: 1px solid #E2D6BE; padding: 12px 16px 16px;
+    box-shadow: 0 -4px 14px rgba(0,0,0,0.06);
+  }
+  .nums { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 4px; font-size: 14px; gap: 8px; flex-wrap: wrap; }
+  .nums .newp { color: var(--olive); font-weight: 800; font-size: 16px; }
+  .nums .totp { color: var(--taupe); font-size: 13px; font-weight: 700; }
+  .save {
+    width: 100%; margin-top: 6px; border: none; border-radius: 22px; padding: 12px;
+    background: var(--olive); color: #fff; font-size: 15px; font-weight: 800; cursor: pointer;
+  }
+  .save:disabled { opacity: 0.55; }
+  .msg-box {
+    margin: 28px 16px; padding: 22px; background: #fff;
+    border: 1.5px solid #E2D6BE; border-radius: 16px; text-align: center; line-height: 1.7;
+  }
+  .done-box { background: #EFF5E7; border-color: #9BB47C; }
+</style>
+</head>
+<body>
+  <div class="top">
+    <div class="top-t" id="hdrTitle">🧾 發票採購核銷清單</div>
+    <div class="top-s" id="hdrSub">載入最新名單中…</div>
+    <div class="acts" id="actBar" style="display:none">
+      <button class="mbtn" onclick="selAll(true)">☑ 全選待買</button>
+      <button class="mbtn" onclick="selAll(false)">☐ 清空新勾</button>
+      <button class="mbtn" onclick="selNorth()">📍 只勾北區</button>
+    </div>
+  </div>
+
+  <div id="mainWrap">
+    <div class="msg-box" id="loadingBox">⏳ 正在讀取最新發票採購清單…</div>
+  </div>
+
+  <div class="sticky" id="stickyBar" style="display:none">
+    <div class="nums">
+      <span class="newp" id="newPaidLbl">本次新勾實付：0 元</span>
+      <span class="totp" id="totPaidLbl"></span>
+    </div>
+    <button class="save" id="saveBtn" onclick="doSave()">💾 儲存勾選並同步回 Excel</button>
+  </div>
+
+<script>
+const qs = new URLSearchParams(location.search);
+const SIG = qs.get('sig') || '';
+const API = qs.get('api') || '';
+let PERIOD = '';
+let items = [];
+let showPrev = false;
+
+function esc(s) {
+  return String(s || '').replace(/[&<>"]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
+}
+
+async function init() {
+  if (!SIG || !API) {
+    document.getElementById('loadingBox').innerHTML = '⚠️ 連結缺少驗證資訊，請回到 LINE 傳「<b>買發票</b>」重新開啟。';
+    return;
+  }
+  try {
+    const resp = await fetch(API + '?page=invbuy_json&sig=' + encodeURIComponent(SIG), { redirect: 'follow' });
+    const data = await resp.json();
+    if (!data || !data.ok) {
+      document.getElementById('loadingBox').innerHTML = '⚠️ ' + esc((data && data.err) || '讀取失敗，請重新開啟。');
+      return;
+    }
+    PERIOD = data.period || '';
+    items = (data.items || []).map(x => {
+      const wasBought = !!(x.status && x.status !== '待購買');
+      return Object.assign({}, x, { wasBought, checked: wasBought });
+    });
+    if (!items.length) {
+      document.getElementById('loadingBox').innerHTML = '尚無本期發票清單，請先開 Excel 按一次「同步 LINE」。';
+      return;
+    }
+    document.getElementById('actBar').style.display = 'flex';
+    document.getElementById('stickyBar').style.display = 'block';
+    document.getElementById('mainWrap').innerHTML =
+      '<div class="sec-hdr" id="unbHdr"></div><div class="list" id="unbList"></div>' +
+      '<div class="sec-hdr muted" id="prevHdr" onclick="togglePrev()"></div><div class="list" id="prevList" style="display:none"></div>';
+    render();
+  } catch (err) {
+    document.getElementById('loadingBox').innerHTML = '⚠️ 連線發生問題：' + esc(err.message || err);
+  }
+}
+
+function makeRow(it, isPrev) {
+  const lb = document.createElement('label');
+  lb.className = 'row' + (it.checked ? ' on' : '') + (isPrev ? ' prev' : '');
+  const dis = (it.status === '已寄出／自取') ? ' disabled' : '';
+  lb.innerHTML =
+    '<input type="checkbox"' + (it.checked ? ' checked' : '') + dis + ' />' +
+    '<div class="info">' +
+      '<div class="nm">' + esc(it.name) + '<span class="tag">' + esc(it.delivery) + '</span></div>' +
+      '<div class="meta">' + esc(it.area) + '｜' + esc(it.books || '紙本發票') + (isPrev ? ('｜' + esc(it.status)) : '') + '</div>' +
+    '</div>' +
+    '<div class="amt">' + it.amt + ' 元</div>';
+  const cb = lb.querySelector('input');
+  cb.onchange = () => { it.checked = cb.checked; render(); };
+  return lb;
+}
+
+function render() {
+  const unb = items.filter(x => !x.wasBought);
+  const prev = items.filter(x => x.wasBought);
+  const totAll = items.reduce((a, b) => a + b.amt, 0);
+  document.getElementById('hdrTitle').textContent = '🧾 ' + (PERIOD || '本期') + ' 發票採購核銷';
+  document.getElementById('hdrSub').textContent = '共 ' + items.length + ' 家｜全期預計合計 ' + totAll.toLocaleString() + ' 元';
+
+  const unbAmt = unb.reduce((a, b) => a + b.amt, 0);
+  document.getElementById('unbHdr').textContent = '🛒 尚未購買（' + unb.length + ' 家｜預計 ' + unbAmt.toLocaleString() + ' 元）';
+  const ul = document.getElementById('unbList');
+  ul.innerHTML = '';
+  if (!unb.length) {
+    ul.innerHTML = '<div style="padding:14px;color:#57633D;font-weight:700;text-align:center;">🎉 本期發票已全數買齊！</div>';
+  } else {
+    unb.forEach(it => ul.appendChild(makeRow(it, false)));
+  }
+
+  const prevAmt = prev.reduce((a, b) => a + b.amt, 0);
+  document.getElementById('prevHdr').textContent = '✅ 前次已買（' + prev.length + ' 家｜' + prevAmt.toLocaleString() + ' 元）' + (showPrev ? ' ▾' : ' ▸ 點此展開');
+  const pl = document.getElementById('prevList');
+  pl.innerHTML = '';
+  pl.style.display = showPrev ? 'flex' : 'none';
+  prev.forEach(it => pl.appendChild(makeRow(it, true)));
+
+  const newBuys = items.filter(x => !x.wasBought && x.checked);
+  const newPaid = newBuys.reduce((a, b) => a + b.amt, 0);
+  const curTotPaid = items.filter(x => x.checked).reduce((a, b) => a + b.amt, 0);
+  const curTotCnt = items.filter(x => x.checked).length;
+  document.getElementById('newPaidLbl').textContent = '本次新勾實付：' + newPaid.toLocaleString() + ' 元（' + newBuys.length + ' 家）';
+  document.getElementById('totPaidLbl').textContent = '累計 ' + curTotPaid.toLocaleString() + ' / ' + totAll.toLocaleString() + ' 元（' + curTotCnt + '/' + items.length + '）';
+}
+
+function selAll(v) { items.forEach(x => { if (!x.wasBought) x.checked = v; }); render(); }
+function selNorth() { items.forEach(x => { if (!x.wasBought) x.checked = (x.area === '北區'); }); render(); }
+function togglePrev() { showPrev = !showPrev; render(); }
+
+async function doSave() {
+  const buys = items.filter(x => !x.wasBought && x.checked).map(x => x.cid);
+  const undos = items.filter(x => x.wasBought && !x.checked).map(x => x.cid);
+  if (!buys.length && !undos.length) {
+    alert('尚未勾選任何變更喔！');
+    return;
+  }
+  const btn = document.getElementById('saveBtn');
+  btn.disabled = true;
+  btn.textContent = '儲存中…';
+  try {
+    const url = API + '?page=invbuy_save&sig=' + encodeURIComponent(SIG) +
+      '&period=' + encodeURIComponent(PERIOD) +
+      '&buy=' + encodeURIComponent(buys.join(',')) +
+      '&undo=' + encodeURIComponent(undos.join(','));
+    const resp = await fetch(url, { redirect: 'follow' });
+    const res = await resp.json();
+    if (!res || !res.ok) {
+      alert((res && res.err) || '儲存失敗');
+      btn.disabled = false;
+      btn.textContent = '💾 儲存勾選並同步回 Excel';
+      return;
+    }
+    document.getElementById('actBar').style.display = 'none';
+    document.getElementById('mainWrap').innerHTML =
+      '<div class="msg-box done-box"><div style="font-size:20px;font-weight:800;color:#57633D;">✅ 已儲存核銷紀錄！</div>' +
+      '<div style="margin-top:10px;font-size:15px;">本次新買 <b>' + res.bought + ' 家</b>（實付 <b>' + Number(res.newlyPaid || 0).toLocaleString() + ' 元</b>）' +
+      (res.undone ? ('<br>退回待買 ' + res.undone + ' 家') : '') +
+      '<br><br>可以直接關閉此頁，回電腦按 Excel「同步 LINE」即自動更新交付狀態！</div></div>';
+    btn.textContent = '✅ 已完成，可關閉此頁';
+  } catch (err) {
+    alert('儲存發生錯誤：' + (err.message || err));
+    btn.disabled = false;
+    btn.textContent = '💾 儲存勾選並同步回 Excel';
+  }
+}
+
+init();
+</script>
+</body>
+</html>
